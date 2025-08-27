@@ -1,147 +1,217 @@
-"use client";
-import { askQuestion, fetchHistory } from "./api/api";
-import { useState, useEffect } from "react";
-import ReactMarkdown from "react-markdown";
-import Sidebar from "./components/sidebar";
-import jsPDF from "jspdf";
-import removeMd from "remove-markdown";
+'use client';
 
-export default function Home() {
-  const [question, setQuestion] = useState("");
-  const [answer, setAnswer] = useState("");
+import { useState, useEffect } from 'react';
+import { v4 as uuidv4 } from 'uuid';
+import { Send, MessageCircle } from 'lucide-react';
+import ReactMarkdown from 'react-markdown';
+import { askQuestion, fetchHistory } from "./api/api";
+import Sidebar from "./components/sidebar";
+
+export default function MinimalChat() {
+  const [chatMessage, setChatMessage] = useState("");
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [messages, setMessages] = useState([]);
   const [chats, setChats] = useState([]);
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  const components = {
-    p: ({ node, children }) => (
-      <p style={{ lineHeight: "1.6", marginTop: "1rem" }}>{children}</p>
-    ),
-  };
-
-  function downloadPdf(answer, question = "") {
-    const doc = new jsPDF();
-    const text = removeMd(answer);
-    const lines = doc.splitTextToSize(text, 180);
-
-    let y = 10;
-    const lineHeight = 8;
-    const pageHeight = doc.internal.pageSize.getHeight();
-
-    lines.forEach((line) => {
-      if (y + lineHeight > pageHeight - 10) {
-        doc.addPage();
-        y = 10;
-      }
-      doc.text(line, 10, y);
-      y += lineHeight;
-    });
-
-    let titleSource = question.trim();
-    if (!titleSource) {
-      const answerLines = text.split("\n").filter((line) => line.trim() !== "");
-      titleSource = answerLines.length > 0 ? answerLines[0] : "kilimo_answer";
-    }
-
-    const shortTitle = titleSource
-      .slice(0, 50)
-      .replace(/[^a-z0-9\s]+/gi, "")
-      .trim()
-      .replace(/\s+/g, "_")
-      .toLowerCase();
-
-    const filename = `${shortTitle || "kilimo_answer"}.pdf`;
-    doc.save(filename);
-  }
-
   useEffect(() => {
-    fetchHistory().then(setChats).catch(console.error);
+    fetchHistory()
+      .then((hist) => {
+        setMessages(hist);
+        setChats(hist); 
+      })
+      .catch((err) => console.error("⚠️ history fetch failed:", err));
   }, []);
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const handleSendMessage = async () => {
+    if (!chatMessage.trim()) return;
+
+    const userMessage = {
+      id: uuidv4(),
+      type: "user",
+      text: chatMessage,
+    };
+    setMessages((prev) => [...prev, userMessage]);
+    setChatMessage("");
     setLoading(true);
-    setAnswer("");
+    setError("");
 
     try {
-      const result = await askQuestion(question);
-      setAnswer(result);
-      setChats((prev) => [...prev, { question, answer: result }]);
+      const answerData = await askQuestion(chatMessage);
+
+      const botMessage = {
+        id: uuidv4(),
+        type: "bot",
+        data: answerData, // store structured response
+      };
+
+      setMessages((prev) => [...prev, botMessage]);
     } catch (err) {
       console.error(err);
-      setAnswer("Error fetching response");
+      setError("❌ Failed to get a response from BRIQ.");
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
+  
   const handleSelectChat = (chat) => {
-    setQuestion(chat.question);
-    setAnswer(chat.answer);
+    let parsedAnswer;
+  
+    try {
+      parsedAnswer = JSON.parse(chat.answer); // structured messages
+    } catch {
+      parsedAnswer = { answer: chat.answer }; // plain string messages
+    }
+  
+    setMessages([
+      { id: uuidv4(), type: "user", text: chat.question },
+      { id: uuidv4(), type: "bot", data: parsedAnswer },
+    ]);
+  };
+
+  const handleKeyPress = (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleSendMessage();
+    }
   };
 
   return (
-    <div className="min-h-screen flex bg-gray-100 dark:bg-gray-900 text-gray-900 dark:text-gray-100 transition-colors">
-      <div
-        className={`fixed inset-y-0 left-0 z-40 bg-white dark:bg-gray-800 w-64 border-r dark:border-gray-700 overflow-y-auto transition-transform duration-200 ease-in-out ${
-          sidebarOpen ? "translate-x-0" : "-translate-x-full"
-        } sm:relative sm:translate-x-0 sm:flex`}
+    <div className="flex min-h-screen bg-gray-900 text-white">
+      {/* Sidebar */}
+      <Sidebar
+        chats={chats}
+        onSelectChat={handleSelectChat}
+        isOpen={sidebarOpen}
+        toggleSidebar={() => setSidebarOpen(!sidebarOpen)}
+      />
+
+      {/* Mobile open button */}
+      <button
+        onClick={() => setSidebarOpen(true)}
+        className="fixed top-4 left-4 z-50 p-2 bg-gray-800 text-white rounded-lg shadow sm:hidden"
       >
-        <div className="sm:hidden flex items-center p-4">
-          <button
-            onClick={() => setSidebarOpen(false)}
-            className="text-green-600 text-2xl"
-          >
-            ☰
-          </button>
-        </div>
+        ☰
+      </button>
 
-        <Sidebar chats={chats} onSelectChat={handleSelectChat} />
-      </div>
+      {/* Main Chat Area */}
+      <div className="flex-1 relative">
+        <div className="max-w-4xl mx-auto pt-10 pb-36 px-4">
+          {messages.length === 0 && !loading && !error && (
+            <div className="text-center text-gray-400 py-16">
+              <MessageCircle size={48} className="mx-auto mb-4" />
+              <p className="text-lg mb-2">Ready to help with your compliance questions</p>
+              <p className="text-sm">Start a conversation by asking a question below.</p>
+            </div>
+          )}
 
-      {!sidebarOpen && (
-        <button
-          className="fixed top-2 left-4 z-50 sm:hidden bg-green-600 text-white p-2 rounded"
-          onClick={() => setSidebarOpen(true)}
-        >
-          ☰
-        </button>
-      )}
-      <div className="max-w-2xl mx-auto py-10 px-4">
-        <div className="flex items-center justify-between mb-6">
-          <h1 className="text-2xl md:text-4xl font-bold mt-2">KilimoGPT</h1>
-        </div>
-
-        <form onSubmit={handleSubmit} className="space-y-4 md:min-w-2xl ">
-          <input
-            type="text"
-            value={question}
-            onChange={(e) => setQuestion(e.target.value)}
-            placeholder="Ask your farming question..."
-            className="w-full px-4 py-3 border rounded-lg dark:bg-gray-800 dark:border-gray-700 focus:outline-none focus:ring-2 focus:ring-green-500"
-            required
-          />
-
-          <button
-            type="submit"
-            className="w-full bg-green-600 hover:bg-green-700 text-white py-2 rounded-lg transition"
-            disabled={loading}
-          >
-            {loading ? "Thinking..." : "Ask KilimoGPT"}
-          </button>
-        </form>
-
-        {answer && (
-          <div className="mt-6 p-4 max-w-2xl md:min-w-2xl mx-auto bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-lg shadow">
-            <h2 className="font-semibold mb-2 text-green-600">Answer</h2>
-            <ReactMarkdown components={components}>{answer}</ReactMarkdown>
-            <button
-              onClick={() => downloadPdf(answer)}
-              className="mt-4 bg-blue-600 hover:bg-blue-700 text-white py-2 px-4 rounded"
+          {/* Messages */}
+          {messages.map((msg) => (
+            <div
+              key={msg.id}
+              className={`p-4 rounded-lg text-sm leading-relaxed my-2 break-words overflow-hidden ${
+                msg.type === "bot"
+                  ? "bg-gray-900/50 border border-gray-700/50 text-white max-w-full sm:max-w-2xl"
+                  : "bg-gray-800 text-gray-300 text-right ml-auto w-fit max-w-full sm:max-w-2xl whitespace-pre-wrap"
+              }`}
             >
-              Download Answer as PDF
-            </button>
+              {msg.type === "bot" && msg.data ? (
+                <div className="space-y-2">
+                  <div>{msg.data.answer}</div>
+
+                  {msg.data.references?.length > 0 && (
+                    <div>
+                      <strong>References:</strong>
+                      <ul className="list-disc list-inside break-words">
+                        {msg.data.references.map((ref, i) => (
+                          <li key={i}>{ref}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {msg.data.compliance_category && (
+                    <div>
+                      <strong>Category:</strong> {msg.data.compliance_category}
+                    </div>
+                  )}
+
+                  {msg.data.action_items?.length > 0 && (
+                    <div>
+                      <strong>Action Items:</strong>
+                      <ul className="list-decimal list-inside break-words">
+                        {msg.data.action_items.map((item, i) => (
+                          <li key={i}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {msg.data.confidence !== undefined && (
+                    <div>
+                      <strong>Confidence:</strong> {(msg.data.confidence * 100).toFixed(0)}%
+                    </div>
+                  )}
+                </div>
+              ) : msg.type === "bot" ? (
+                <ReactMarkdown
+                  components={{
+                    a: ({ node, ...props }) => (
+                      <a
+                        {...props}
+                        className="text-red-400 underline hover:text-red-300 break-words"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      />
+                    ),
+                  }}
+                >
+                  {msg.text}
+                </ReactMarkdown>
+              ) : (
+                <p className="whitespace-pre-wrap">{msg.text}</p>
+              )}
+            </div>
+          ))}
+
+          {loading && (
+            <div className="text-gray-400 text-sm py-4 animate-pulse">BRIQ is thinking…</div>
+          )}
+          {error && <div className="text-red-400 text-sm py-4">{error}</div>}
+        </div>
+
+        {/* Input Box */}
+        <div className="fixed bottom-6 left-4 right-4 sm:left-72 sm:right-6 max-w-4xl mx-auto">
+          <div className="bg-gray-800/90 backdrop-blur-sm border border-gray-700/50 rounded-2xl p-4 shadow-2xl">
+            <div className="relative">
+              <textarea
+                value={chatMessage}
+                onChange={(e) => setChatMessage(e.target.value)}
+                onKeyPress={handleKeyPress}
+                placeholder="Ask a question..."
+                className="w-full pr-12 px-4 py-3 bg-gray-900/50 border border-gray-700/50 rounded-xl text-white placeholder-gray-400 focus:border-red-500/50 focus:outline-none resize-none max-h-32 min-h-[48px] overflow-hidden"
+                rows={1}
+                style={{ height: "auto", minHeight: "48px" }}
+                onInput={(e) => {
+                  e.target.style.height = "auto";
+                  e.target.style.height = Math.min(e.target.scrollHeight, 128) + "px";
+                }}
+              />
+              <button
+                onClick={handleSendMessage}
+                disabled={!chatMessage.trim()}
+                className="absolute right-2 bottom-4 p-2 bg-red-600 hover:bg-red-700 disabled:bg-gray-700 disabled:cursor-not-allowed text-white rounded-lg transition-colors flex items-center justify-center"
+              >
+                <Send size={18} />
+              </button>
+            </div>
+            <div className="flex items-center justify-between mt-3 text-xs text-gray-400">
+              <span>{chatMessage.length}/1000</span>
+            </div>
           </div>
-        )}
+        </div>
       </div>
     </div>
   );

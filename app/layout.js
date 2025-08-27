@@ -12,8 +12,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata = {
-  title: "KilimoGPT",
-  description: "Get your farming questions answered",
+  title: "BRIQ",
+  description: "Get your building compliance questions answered",
 };
 
 export default function RootLayout({ children }) {
